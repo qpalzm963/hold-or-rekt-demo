@@ -17,11 +17,8 @@
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;overflow:hidden}
 body{margin:0;background:var(--field);color:var(--on);font:500 16px/1.35 Rubik,'PingFang TC','Noto Sans TC','Microsoft JhengHei',system-ui,sans-serif;transition:background .18s,color .18s;overscroll-behavior:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:none}
-body[data-mood=up]{--field:#0a8f45;--on:#fff}
-body[data-mood=down]{--field:#cf2733;--on:#fff}
-body[data-mood=dead]{--field:#17122b;--on:#fff}
 body[data-scene=free]{--field:#1d8fe0;--on:#fff}
-body[data-scene=call]{--field:#2b2f6b;--on:#fff}
+body[data-scene=climb]{--field:#2b2f6b;--on:#fff}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 button:focus-visible{outline:3px solid var(--on);outline-offset:2px}
 button:disabled{cursor:default}
@@ -41,9 +38,6 @@ h1{font:400 var(--lg)/1 var(--big);margin:0;flex:1;white-space:nowrap}
 .acct div{flex:1}.acct div:last-child{text-align:end}
 
 .stage{grid-area:stage;position:relative;border:4px solid var(--ink);border-radius:24px;background:var(--paper);box-shadow:0 6px 0 var(--ink);overflow:hidden;margin-bottom:6px;transition:background .18s}
-body[data-mood=up] .stage{background:#077a39}
-body[data-mood=down] .stage{background:#b01c28}
-body[data-mood=dead] .stage{background:#0d0a1b;border-color:#3b3458}
 canvas{display:block}
 #cv{position:absolute;inset:0;width:100%;height:100%}
 
@@ -78,7 +72,6 @@ canvas{display:block}
 .act button small{font:700 15px/1.2 Rubik,sans-serif}
 .act .lt,.act #all{background:#fff;color:var(--ink)}
 .act #all{flex:.7;font-size:15px}
-.act #short{background:var(--down)}.act #long{background:var(--up)}
 .act button:disabled{opacity:.45}
 .rep{grid-area:opts/1/bet/2;display:flex;flex-direction:column;justify-content:center;gap:2px;font-size:14px;line-height:1.25}
 .rep p{margin:0;display:flex;justify-content:space-between;gap:8px;font-weight:700}
@@ -112,12 +105,15 @@ h3{font:400 19px/1.2 var(--big);margin:24px auto 6px}
 .sheet li{margin-bottom:5px}
 .sheet .pats{list-style:none;padding:0}
 .pats li{margin:0}
-.pats button{width:100%;display:grid;grid-template-columns:100px minmax(0,1fr) auto;gap:12px;align-items:center;text-align:start;padding:8px 0;border-top:2px solid var(--ink)}
+.pats button{width:100%;display:grid;grid-template-columns:100px minmax(0,1fr);gap:6px 12px;align-items:center;text-align:start;padding:8px 0;border-top:2px solid var(--ink)}
 .pats li:first-child button{border-top:0}
 .pats canvas{width:100px;height:50px}
 .pats b{display:block;font-weight:900;font-size:16px;line-height:1.2}
 .pats span{font-size:14px;line-height:1.3;display:block}
-.pats i{font:400 21px/1 var(--big);color:var(--up)}
+.pats i{grid-column:1/-1;display:flex;gap:6px;font-style:normal}
+.pats em{flex:1;font:500 13px/1.2 Rubik,sans-serif;text-align:center;border-radius:10px;background:#17122b12;padding:4px 2px}
+.pats em b{font:400 18px/1.15 var(--big);color:var(--up)}
+.pats em.on{background:var(--ink);color:#fff}.pats em.on b{color:var(--sun)}
 .syms{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:8px;text-align:center;font-size:13px;line-height:1.2;margin-bottom:10px!important}
 .syms canvas{width:56px;height:78px;margin:0 auto 2px}
 .syms b{display:block;font-weight:900}
@@ -169,7 +165,7 @@ td:first-child,th:first-child{text-align:start;padding-left:0}
   </div>
   <div class="stage"><canvas id="cv" role="img" aria-label="Five candlestick reels"></canvas></div>
   <div class="msg" id="msg" aria-live="polite"><b></b><span></span></div>
-  <div class="opts" id="rowExit" role="radiogroup"></div>
+  <div class="opts" id="rowVol" role="radiogroup"></div>
   <div class="opts" id="rowInfo" hidden><p><small></small><b></b></p><p><small></small><b></b></p><p><small></small><b></b></p></div>
   <div class="bet" id="rowBet">
     <div class="amt">
@@ -184,8 +180,6 @@ td:first-child,th:first-child{text-align:start;padding-left:0}
     <button id="spin" type="button">Play</button>
     <button id="all" type="button" hidden></button>
     <button id="go" type="button" hidden></button>
-    <button id="short" type="button" hidden></button>
-    <button id="long" type="button" hidden></button>
   </div>
 </main>
 <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="ptitle" hidden></section>

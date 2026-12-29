@@ -1,21 +1,21 @@
 /* Hold or Rekt：流程和畫面。規則在 engine.js，伺服器介面在 rgs.js，角色在 art.js，文字在 text.js，金額在 money.js。
-   每一把開始時就拿到完整結果（round.state 事件），這裡只負責演出來；玩家按什麼都不會改變金額。 */
+   每一把開始時就拿到完整結果（round.state 事件），這裡只負責演出來；開始之後沒有任何選擇，按鈕只能快轉。 */
 {
 const $ = id => document.getElementById(id);
 const E = Engine, KEY = 'hold-or-rekt-3-ui', U = Rgs.UNIT;
 const { INK, SUN, FONT, BODY, clamp, mix, rr, dot } = Art;
-const TIERS = [0, 15, 40, 100], EXITS = ['SAFE', 'HOLD', 'YOLO'], TICK = .12;   // 大獎分級（每把投入的倍數）
+const TIERS = [0, 15, 40, 100], VOLS = ['SAFE', 'HOLD', 'YOLO'];   // 大獎分級（每把投入的倍數）
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const rnd = () => Math.random();   // 只用在火花、捲動中的假圖案這類裝飾
-const money = v => Money.fmt(v), mx = v => (v >= 10 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, '') + '×';
+const money = v => Money.fmt(v), mx = v => String(+v.toFixed(2)).replace(/\B(?=(\d{3})+(?!\d))/g, v >= 1000 ? ',' : '') + '×', payOf = (id, m) => E.PAYS[m][id];
 const back = t => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2, ease = t => 1 - (1 - t) ** 3;
 const pctText = p => (p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p) + '%';
 
 /* ---------- 狀態 ---------- */
-let S = { amt: 0, exit: 'SAFE', lang: 'en', snd: true };
+let S = { amt: 0, vol: 'SAFE', lang: 'en', snd: true };
 let L = TXT.en;
 let bal = 0, levels = [], busy = true, rep = null;      // rep：重播模式的資料，null 表示正常玩
-/* idle → load → spin → win →（ride）→（intro → free 或 call/reveal → tally）→ end → idle */
+/* idle → load → spin → win →（intro → free 或 climb → tally）→ end → idle */
 let phase = 'idle', view = 'reels', mode = 'base';
 let clock = 0, last = 0, guard = 0, jobs = [], next = null, fid = 0;
 let R = null, board = null, trig = null, feat = null, trigOn = false, amount = 0;                    // 這一把
@@ -23,8 +23,7 @@ let cols = [], hit = null, landed = 0, winAt = 0, ringAt = -9e9, quick = false, 
 let wn = { v: 0, a: 0, b: 0, t: 0, d: 1 }, baseWin = 0;                                              // 跑動的「贏得」，單位是百分之一倍
 let spun0 = 0, owed = 0;   // 免費轉：已經開始轉的次數、還沒數進去的加送次數
 let week = 0, multNow = 1, totalNow = 0, weeksNow = 0;                                               // 免費轉
-let calls = [], rung = 0, miss = 0, pending = null, cardAt = 0, callCam = null;                       // 猜多空
-let H = null, rideI = 0, pts = [], acc = 0, diedAt = -9, exitV = 0, holdView = { lo: .7, hi: 1.6 };   // 走勢
+let bars = [], rung = 0, reds = 0, pending = null, cardAt = 0, climbCam = null;                      // 多空對決：已經開的 K 棒
 let parts = [], floats = [], shake = 0, fx = [], coins = [], T = null, beat = 0;
 let bn = -1, spun = 0, hb = -9e9, hbNext = 0, focus = { v: 0, x: 0 }, cele = null, conf = [], fly = [], rings = [], avg = 16;   // 節拍、心跳、聚焦、中獎慶祝
 
@@ -54,8 +53,8 @@ const arp = (n, up = 5) => { for (let k = 0; k < n; k++) tone(semis([0, 4, 7, 12
 const music = dt => {
   heart(); if (phase === 'tally') return; beat += dt; const hot = waiting();
   if (mode === 'base' && phase !== 'spin') return;
-  const n = Math.floor(beat / (mode === 'call' ? 760 : mode === 'free' ? 140 : 250)); if (n === bn) return; bn = n;
-  if (mode === 'call') { tone(62, .16, 'sine', .14, 40); tone(58, .14, 'sine', .1, 38, .18); }
+  const n = Math.floor(beat / (mode === 'climb' ? 760 : mode === 'free' ? 140 : 250)); if (n === bn) return; bn = n;
+  if (mode === 'climb') { tone(62, .16, 'sine', .14, 40); tone(58, .14, 'sine', .1, 38, .18); }
   else if (hot) return;   // 等待時只剩心跳
   else if (mode === 'free') { if (n % 2) tone(4200, .016, 'square', .005); else tone(semis([-12, 0, -5, 0, -8, 0, -5, 2][n / 2 % 8]), .12, 'triangle', .055); if (n % 4 === 0) tone(80, .08, 'sine', .12, 45); }
   else if (n % 2) tone(4200, .016, 'square', .006); else tone(74, .11, 'sine', .15, 42);
@@ -71,7 +70,6 @@ const heart = () => {
 
 /* ---------- 介面 ---------- */
 const tell = (a, b) => { const m = $('msg'); m.children[0].textContent = a; m.children[1].textContent = b; m.classList.toggle('long', a.length > 19); };
-const mood = m => { if (document.body.dataset.mood !== m) document.body.dataset.mood = m; };
 const scene = s => { document.body.dataset.scene = s; };
 const btn = (id, a, b) => { const e = $(id); e.textContent = a; if (b) { const s = document.createElement('small'); s.textContent = b; e.append(s); } };
 const winTo = (u, d = 500) => { if (u !== wn.b) wn = { v: wn.v, a: wn.v, b: u, t: clock, d: calm ? 1 : d }; };
@@ -81,18 +79,17 @@ const fit = e => { e.style.fontSize = ''; const c = e.clientWidth, w = e.scrollW
 const fitAll = () => document.querySelectorAll('h1,#bal,#win,#bet,.amt small,.opts b,.opts small,.pay').forEach(fit);
 let shownWin = '';
 const winUi = () => { const q = clamp((clock - wn.t) / wn.d, 0, 1); wn.v = q < 1 ? mix(wn.a, wn.b, q) : wn.b; const s = q < 1 ? Money.run(wn.v * amount / 100) : units(wn.b); if (s !== shownWin) { const n = s.length !== shownWin.length || q === 1; $('win').textContent = shownWin = s; if (n) fit($('win')); } };
-const BTNS = { idle: ['spin'], load: ['spin'], spin: ['spin'], win: ['go'], ride: ['go'], intro: ['go'], free: ['all', 'go'], call: ['short', 'long'], reveal: ['short', 'long'], tally: ['go'], end: ['spin'] };
+const BTNS = { idle: ['spin'], load: ['spin'], spin: ['spin'], win: ['go'], intro: ['go'], free: ['all', 'go'], climb: ['all', 'go'], tally: ['go'], end: ['spin'] };
 const inFeat = () => mode !== 'base' || (phase === 'tally' && !!feat);
 const ui = () => {
   $('bal').textContent = money(bal); $('bet').textContent = money(rep ? amount : phase === 'idle' ? S.amt : amount); $('boxBal').hidden = !!rep;
   for (const b of $('act').children) b.hidden = !BTNS[phase].includes(b.id);
   const idle = phase === 'idle' && !busy;
   $('spin').textContent = phase === 'spin' ? L.stop : phase === 'load' ? L.wait1 : rep && rep.done ? L.again : L.spin; $('spin').classList.toggle('lt', phase === 'spin'); $('spin').disabled = phase === 'load' || phase === 'end' || (phase === 'idle' && busy);
-  const f = inFeat(); $('rowInfo').hidden = !f; $('rowExit').hidden = f || !!rep; $('rowBet').hidden = !!rep; $('rowRep').hidden = !rep || f;
-  for (const b of $('rowExit').children) { b.setAttribute('aria-checked', b.dataset.e === S.exit); b.disabled = !idle; }
+  const f = inFeat(); $('rowInfo').hidden = !f; $('rowVol').hidden = f || !!rep; $('rowBet').hidden = !!rep; $('rowRep').hidden = !rep || f;
+  for (const b of $('rowVol').children) { b.setAttribute('aria-checked', b.dataset.m === S.vol); b.disabled = !idle; }
   const i = levels.indexOf(S.amt); $('less').disabled = !idle || i <= 0; $('more').disabled = !idle || i < 0 || i >= levels.length - 1; $('openFeat').disabled = !idle; $('demo').hidden = !!rep; $('demo').disabled = !idle;
   btn('go', phase === 'intro' ? L.go : T && T.done ? L.next : L.skip); btn('all', L.skipAll);
-  btn('short', '▼ ' + L.short, L.shortS); btn('long', '▲ ' + L.long, L.longS); $('short').disabled = $('long').disabled = phase !== 'call' || !!rep;
   if (f) info(); fitAll();
 };
 // 還剩幾次免費轉：不含正在轉的這一次，所以最後一次轉的時候是 0
@@ -101,7 +98,7 @@ const left = () => Math.max(0, weeksNow - spun0);
 const info = () => {
   const c = feat === 'free'
     ? [[L.left, String(left() - owed)], [L.multi, multNow + '×'], [L.sum, units(totalNow)]]
-    : [[L.now, E.LADDER[rung] + '×'], [L.nextStep, rung + 1 < E.LADDER.length ? E.LADDER[rung + 1] + '×' : '–'], [L.lives, '●'.repeat(Math.max(0, E.MISSES - 1 - miss)) || '0']];
+    : [[L.now, E.LADDER[rung] + '×'], [L.nextStep, rung + 1 < E.LADDER.length ? E.LADDER[rung + 1] + '×' : '–'], [L.reds, String(Math.max(0, E.REDS - reds))]];
   $('rowInfo').className = 'opts ' + feat; [...$('rowInfo').children].forEach((p, i) => { p.children[0].textContent = c[i][0]; const b = p.children[1]; if (b.textContent !== c[i][1]) { b.textContent = c[i][1]; fit(b); p.classList.remove('hop'); void p.offsetWidth; p.classList.add('hop'); } });
 };
 const icon = () => {
@@ -112,8 +109,8 @@ const words = () => {
   L = TXT[S.lang] || TXT.en;
   document.documentElement.lang = S.lang === 'zh' ? 'zh-Hant-TW' : 'en';
   document.querySelectorAll('[data-t]').forEach(e => { e.textContent = L[e.dataset.t]; });
-  $('less').setAttribute('aria-label', L.less); $('more').setAttribute('aria-label', L.more); $('openRules').setAttribute('aria-label', L.rules); $('rowExit').setAttribute('aria-label', L.exitL);
-  $('rowExit').innerHTML = EXITS.map(m => `<button type="button" role="radio" data-e="${m}"><b>${L.exit[m][0]}</b><small>${L.exit[m][1]}</small></button>`).join('');
+  $('less').setAttribute('aria-label', L.less); $('more').setAttribute('aria-label', L.more); $('openRules').setAttribute('aria-label', L.rules); $('rowVol').setAttribute('aria-label', L.volL);
+  $('rowVol').innerHTML = VOLS.map(m => `<button type="button" role="radio" data-m="${m}"><b>${L.vol[m][0]}</b><small>${L.vol[m][1]}</small></button>`).join('');
   icon(); repUi(); ui();
 };
 // 重播模式的資料列
@@ -138,20 +135,20 @@ const rules = () => {
   $('sheet').innerHTML = `<header class="row"><h2 id="ptitle">${L.rules}</h2><button class="ic" id="closeRules" type="button" aria-label="${L.close}"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header>
   <p><b>${esc(r.virt)}</b></p>${h(r.how[0])}${ul(r.how[1])}
   ${h(r.moT)}<table><thead><tr>${r.mo.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${Object.entries(E.MODES).map(([k, m]) => `<tr><td>${L.modes[k]}</td><td>${m.cost}×</td><td>${m.rtp.toFixed(2)}%</td><td>${m.max.toLocaleString('en-US')}×</td></tr>`).join('')}</tbody></table>${p(r.moP)}${p(r.feP)}
-  ${h(r.patT)}${p(r.patP)}<ul class="pats" id="pats">${E.PATTERNS.map(q => `<li><button type="button" data-p="${q.id}"><canvas></canvas><span><b>${L.p[q.id][0]}</b>${L.p[q.id][1]}</span><i>${q.pay}×</i></button></li>`).join('')}</ul>
+  ${h(r.volT)}${p(r.volP)}${VOLS.map(k => `<p><b>${L.modes[k]}</b> ${esc(r.vol[k])}</p>`).join('')}
+  ${h(r.patT)}${p(r.patP)}<ul class="pats" id="pats">${E.PATTERNS.map(q => `<li><button type="button" data-p="${q.id}"><canvas></canvas><span><b>${L.p[q.id][0]}</b>${L.p[q.id][1]}</span><i>${VOLS.map(k => `<em${k === S.vol ? ' class="on"' : ''}>${L.modes[k]}<b>${mx(payOf(q.id, k))}</b></em>`).join('')}</i></button></li>`).join('')}</ul>
   ${h(r.symT)}${p(r.symP)}<div class="syms">${E.SYMS.map(s => `<div><canvas></canvas><b>${L.sym[s.id]}</b>${pctText(s.pct)}</div>`).join('')}</div>
-  ${h(r.exT)}${p(r.exP)}${EXITS.map(k => `<p><b>${L.modes[k]}</b><br>${esc(r.ex[k])}</p>`).join('')}
   ${h(r.frT)}${ul(r.fr)}${h(r.caT)}${ul(r.ca)}${h(r.maxT)}${p(r.maxP)}
   ${h(r.uiT)}<ul>${r.ui.map(([a, b]) => `<li><b>${esc(a)}</b> ${esc(b)}</li>`).join('')}</ul>${h(r.diT)}${ul(r.di)}`;
   $('sheet').querySelectorAll('.pats canvas').forEach((c, i) => mini(c, E.PATTERNS[i])); $('sheet').querySelectorAll('.syms canvas').forEach((c, i) => face1(c, E.SYMS[i]));
   $('closeRules').onclick = () => { $('sheet').hidden = true; $('openRules').focus(); };
-  $('pats').onclick = e => { const b = e.target.closest('button'); if (!b || !can()) return; $('sheet').hidden = true; show(Rgs.pattern(E.PATTERNS.find(q => q.id === b.dataset.p).eg, S.amt), true); };
+  $('pats').onclick = e => { const b = e.target.closest('button'); if (!b || !can()) return; $('sheet').hidden = true; show(Rgs.pattern(E.PATTERNS.find(q => q.id === b.dataset.p).eg, S.amt, S.vol), true); };
   $('sheet').hidden = false; $('sheet').scrollTop = 0; $('closeRules').focus();
 };
 const features = () => {
   if (!can()) return;
   const card = (m, pic, s) => [b => { b.innerHTML = `<canvas></canvas><span><b>${L.modes[m]}</b>${s}<br><i>${money(S.amt * E.MODES[m].cost)}</i></span>`; thumb(b.firstElementChild, pic); }, () => confirm1(m), 'pick'];
-  dialog(L.feats, '', [card('BULL_RUN', 'free', L.freeS), card('LONG_SHORT', 'call', L.callS), [L.back, null, 'alt']]);
+  dialog(L.feats, '', [card('BULL_RUN', 'free', L.freeS), card('LONG_OR_SHORT', 'climb', L.climbS), [L.back, null, 'alt']]);
 };
 const confirm1 = m => { const x = E.MODES[m].cost, c = money(S.amt * x); dialog(L.confT(L.modes[m]), L.confP(c, x), [[L.confGo(c), () => play(m)], [L.back, null, 'alt']]); };
 const demos = () => { if (can()) dialog(L.demo, L.demoP, [...L.demos.map(([k, t]) => [t, () => demo(k), k === 'reset' || k === 'lang' ? 'alt' : '']), [L.close, null, 'alt']], 'many'); };
@@ -162,21 +159,21 @@ const ready = p => phase === p && clock >= guard;
 const can = () => ready('idle') && !busy;
 const sumPct = r => r.syms.reduce((t, s) => t + E.pct(s), 0);
 const RND = s => ({ syms: [...s.syms], bells: s.bells.map(Boolean) });
-const hitOf = e => e && e.pattern ? { p: E.PATTERNS.find(p => p.id === e.pattern), at: e.at } : null;
+const hitOf = (e, pay) => e && e.pattern ? { p: E.PATTERNS.find(p => p.id === e.pattern), at: e.at, pay } : null;
 
 // 伺服器送來的事件 → 這一把要演的東西
 const parse = (round, isDemo) => {
-  const q = { demo: isDemo, mode: round.mode, amount: round.amount, payout: round.payoutMultiplier, active: round.active, weeks: [], calls: [] };
+  const q = { demo: isDemo, mode: round.mode, amount: round.amount, payout: round.payoutMultiplier, active: round.active, weeks: [], climb: [] };
   for (const e of round.state) {
-    if (e.type === 'board') q.board = RND(e); else if (e.type === 'pattern') q.pattern = { ...hitOf(e), win: e.win }; else if (e.type === 'ride') q.ride = e;
-    else if (e.type === 'freeStart') q.start = e.weeks; else if (e.type === 'week') q.weeks.push({ ...e, ...RND(e), hit: hitOf(e) }); else if (e.type === 'freeEnd') q.freeWin = e.win;
-    else if (e.type === 'callStart') q.callStart = e; else if (e.type === 'call') q.calls.push(e); else if (e.type === 'callEnd') q.callWin = e.win;
+    if (e.type === 'board') q.board = RND(e); else if (e.type === 'pattern') q.pattern = { ...hitOf(e, e.win / 100), win: e.win };
+    else if (e.type === 'freeStart') q.start = e.weeks; else if (e.type === 'week') q.weeks.push({ ...e, ...RND(e), hit: hitOf(e, e.pattern && payOf(e.pattern, 'SAFE')) }); else if (e.type === 'freeEnd') q.freeWin = e.win;
+    else if (e.type === 'climbStart') q.climbStart = e; else if (e.type === 'climb') q.climb.push(e); else if (e.type === 'climbEnd') q.climbWin = e.win;
   }
   return q;
 };
 const show = (round, isDemo = false) => {
-  stop(); wake(); R = parse(round, isDemo); amount = R.amount; H = null; parts = []; floats = []; T = null; cele = null; conf = []; fly = []; rings = []; coins = []; mode = 'base'; mood(''); scene(''); trigOn = false; winSet(0); baseWin = 0;
-  trig = R.board; feat = R.weeks.length ? 'free' : R.callWin ? 'call' : null; week = 0; multNow = 1; totalNow = 0; weeksNow = R.start || 0; spun0 = owed = 0; rung = miss = 0; calls = [];
+  stop(); wake(); R = parse(round, isDemo); amount = R.amount; parts = []; floats = []; T = null; cele = null; conf = []; fly = []; rings = []; coins = []; mode = 'base'; scene(''); trigOn = false; winSet(0); baseWin = 0;
+  trig = R.board; feat = R.weeks.length ? 'free' : R.climbWin ? 'climb' : null; week = 0; multNow = 1; totalNow = 0; weeksNow = R.start || 0; spun0 = owed = 0; rung = reds = 0; bars = [];
   if (!R.board) return enter(feat);
   reels(R.board, R.pattern, calm ? 150 : 540, calm ? 90 : 250); tell(...L.rolling); $('cv').setAttribute('aria-label', ''); setPhase('spin', 120); tone(220, .12, 'triangle', .08, 440);
 };
@@ -188,16 +185,16 @@ const play = async m => {
 };
 const demo = async k => {
   if (!can()) return; const pick = (m, t) => Rgs.sample(m, t, S.amt).then(r => show(r, true)).catch(() => {});
-  const over = (n, c) => +((/~(\d+)/.exec(c) || [])[1] ?? -1) >= n;
-  if (k === 'free') pick('SAFE', (c, p) => /F/.test(c) && p < 30000 && p > 2000); if (k === 'call') pick('SAFE', (c, p) => /L/.test(c) && p >= 1200);
-  if (k === 'hold') pick('HOLD', c => over(200, c) && !/[FL]/.test(c)); if (k === 'yolo') pick('YOLO', c => over(500, c) && !/[FL]/.test(c)); if (k === 'rekt') pick('YOLO', c => /~0\./.test(c) && !/[FL]/.test(c)); if (k === 'max') pick('BULL_RUN', (c, p) => p >= E.MAXWIN);
+  const plain = c => c.length === 6;
+  if (k === 'free') pick('SAFE', (c, p) => /F/.test(c) && p < 30000 && p > 2000); if (k === 'climb') pick('SAFE', (c, p) => /L/.test(c) && p >= 1200);
+  if (k === 'safe') pick('SAFE', (c, p) => plain(c) && p >= 500); if (k === 'hold') pick('HOLD', (c, p) => plain(c) && p >= 1500); if (k === 'yolo') pick('YOLO', (c, p) => plain(c) && p >= 10000); if (k === 'max') pick('BULL_RUN', (c, p) => p >= E.MAXWIN);
   if (k === 'lang') { S.lang = S.lang === 'zh' ? 'en' : 'zh'; save(); words(); tell(...L.hello); }
   if (k === 'reset') { bal = (await Rgs.reset()).balance.amount; ui(); tell(...L.hello); }
   if (k === 'replay') { const l = Rgs.last(); if (l) startReplay({ ...l, event: l.id, preview: true }); else startReplay({ mode: 'HOLD', event: 1, amount: S.amt, preview: true }); }
 };
 
 // 在已經停下的 K 棒後面，再來一根最多「保證」能成什麼型態。held 是現在就已經保證的
-const sure = a => { if (a.length === 5) { const h = E.evaluate(a); return h ? h.p.pay : 0; } return Math.min(...E.SYMS.map(s => sure([...a, s.id]))); };
+const sure = a => { if (a.length === 5) { const h = E.evaluate(a, mode === 'free' || !VOLS.includes(R.mode) ? 'SAFE' : R.mode); return h ? h.pay : 0; } return Math.min(...E.SYMS.map(s => sure([...a, s.id]))); };
 const prize = a => {
   let x = 0, w = []; for (const s of E.SYMS) { const g = sure([...a, s.id]); if (g > x) { x = g; w = [s.id]; } else if (g === x && x) w.push(s.id); }
   const ok = x >= (mode === 'free' ? 10 : a.every(s => E.pct(s) < 0) ? 3 : 4) && x >= 2 * sure(a) && w.length < 5;
@@ -213,7 +210,7 @@ const brake = c => {
 };
 // 讓五個轉輪開始轉；差一個就觸發特色或大獎時，後面的轉輪會放慢
 const reels = (r, h, first, gap) => {
-  board = r; hit = h ? { p: h.p, at: h.at } : null; landed = 0; quick = false; winAt = 0; view = 'reels'; cam = { s: 0, m: 0, vs: 0, vm: 0 };
+  board = r; hit = h ? { p: h.p, at: h.at, pay: h.pay } : null; landed = 0; quick = false; winAt = 0; view = 'reels'; cam = { s: 0, m: 0, vs: 0, vm: 0 };
   let at = first + (calm ? 120 : mode === 'free' ? 380 : 460) - gap; const brakeAt = at + gap - first; spun = clock; beat = 0; bn = -1;   // at 是落地時間，全部排在拍子上
   cols = r.syms.map((id, i) => {
     const a = r.syms.slice(0, i), nb = r.bells.slice(0, i).filter(Boolean).length, nc = a.filter(s => s === 'C').length;
@@ -223,7 +220,7 @@ const reels = (r, h, first, gap) => {
     return { id, bell: r.bells[i], hot, pz, st: 'spin', pos: rnd() * 20, seed, t: 0, v: 0, land: clock + at, at: clock + at - (hot ? 860 : brakeAt) };
   });
 };
-const setBoard = (r, h) => { board = r; hit = h ? { p: h.p, at: h.at } : null; cols = r.syms.map((id, i) => ({ id, bell: r.bells[i], st: 'set', t: -9999, pos: 0, seed: [] })); landed = 5; winAt = clock - 9999; view = 'reels'; };
+const setBoard = (r, h) => { board = r; hit = h ? { p: h.p, at: h.at, pay: h.pay } : null; cols = r.syms.map((id, i) => ({ id, bell: r.bells[i], st: 'set', t: -9999, pos: 0, seed: [] })); landed = 5; winAt = clock - 9999; view = 'reels'; };
 const stopAll = () => {
   if (quick || clock < guard) return; quick = true;
   cols.filter(c => c.st === 'spin').forEach((c, i) => { c.at = Math.min(c.at, clock + i * 60); c.hot = null; });
@@ -234,21 +231,20 @@ const land = i => {
   if (c.id === 'M') { tone(semis(17), .25, 'sawtooth', .04, semis(29), .03); burst(i, 8, '#ff7a1a'); }
   if (c.id === 'C' && !calm) shake = 7;
   if (c.bell) { c.ring = clock; ding(board.bells.slice(0, i).filter(Boolean).length * 4); burst(i, 5, SUN); buzz(30); }
-  const h = cols[i + 1]?.hot; if (h && phase === 'spin') { tell(...(h === 'bell' ? L.hotBell : h === 'crash' ? L.hotCrash : L.tense(cols[i + 1].pz.x, cols[i + 1].pz.k))); tone(140, Math.max(.3, (cols[i + 1].land - clock) / 1000), 'sawtooth', .03, 520); }
+  const h = cols[i + 1]?.hot; if (h && phase === 'spin') { tell(...(h === 'bell' ? L.hotBell : h === 'crash' ? L.hotCrash : L.tense(mx(cols[i + 1].pz.x), cols[i + 1].pz.k))); tone(140, Math.max(.3, (cols[i + 1].land - clock) / 1000), 'sawtooth', .03, 520); }
   if (landed === 5) after(calm ? 100 : mode === 'free' ? (hit ? 260 : 120) : hit ? (quick ? 160 : 420) : feat ? 260 : 110, settle);   // 沒中很快收掉，中獎先停一下
 };
 const settle = () => {
   winAt = clock; if (mode === 'free') return weekEnd();
   $('cv').setAttribute('aria-label', L.canvas + ': ' + board.syms.map(s => L.sym[s]).join(', '));
   if (!R.pattern) { if (feat) return trigger(); tell(...L.lose(pctText(sumPct(board)))); return finish(true); }
-  const x = R.pattern.p.pay, name = L.p[R.pattern.p.id][0]; x > 1 ? arp(x >= 25 ? 9 : x >= 5 ? 6 : 4) : tone(semis(12), .18, 'triangle', .07);   // 1 倍只是拿回本金，不慶祝
-  if (x > 1) { hit.at.forEach(i => burst(i, Math.min(20, 4 + x), SUN)); buzz(x >= 10 ? [40, 40, 40, 40, 120] : 40); if (!R.ride) celebrate(x, R.pattern.win, hit.at); } if (x >= 10 && !calm) shake = 5;
-  winTo(R.pattern.win, x > 1 && !calm && !R.ride ? 760 : 450); tell(...L.pat(name, x, units(R.pattern.win))); setPhase('win', 120);
-  if (R.ride) return flow(calm ? 500 : 950, ride);
+  const x = R.pattern.pay, name = L.p[R.pattern.p.id][0]; x > 1 ? arp(x >= 25 ? 9 : x >= 5 ? 6 : 4) : tone(semis(12), .18, 'triangle', .07);   // 沒有超過投入的就安靜結算，不慶祝
+  if (x > 1) { hit.at.forEach(i => burst(i, Math.min(20, 4 + x), SUN)); buzz(x >= 10 ? [40, 40, 40, 40, 120] : 40); celebrate(x, R.pattern.win, hit.at); } if (x >= 10 && !calm) shake = 5;
+  winTo(R.pattern.win, x > 1 && !calm ? 760 : 450); tell(...L.pat(name, mx(x), units(R.pattern.win))); setPhase('win', 120);
   if (x >= TIERS[1]) return flow(1000, () => tally(R.pattern.win, 0, name, afterWin));
   flow(feat ? 1100 : x >= 5 ? 1500 : x > 1 ? 900 : 480, afterWin);
 };
-const afterWin = () => { baseWin = R.ride ? R.ride.win : R.pattern.win; feat ? trigger() : finish(); };
+const afterWin = () => { baseWin = R.pattern.win; feat ? trigger() : finish(); };
 const trigger = () => {
   view = 'reels'; trigOn = true; ringAt = clock; setPhase('intro', 250);
   if (feat === 'free') { tell(...L.bells); for (let k = 0; k < 7; k++) ding(k % 2 * 5, k * .16); } else { tell(...L.crash3); if (!calm) shake = 14; tone(120, 1.2, 'sawtooth', .1, 28); }
@@ -262,34 +258,13 @@ const finish = none => {
   Rgs.endRound().then(r => { bal = r.balance.amount; if (q.payout > 100 * costOf(q.mode)) coin(); ui(); after(200, end); }).catch(() => dialog(L.errT, L.errP, [[L.reload, () => location.reload()]]));
 };
 
-/* ---------- 出場策略：獎金沿著走勢跑到事先定好的倍數 ---------- */
-const ride = () => {
-  H = { v: 1, dead: false }; rideI = 0; pts = [1]; acc = 0; diedAt = -9; exitV = 1; parts = []; floats = []; holdView = { lo: .7, hi: 1.6 };
-  view = 'hold'; mood('up'); tell(...L.ride[R.mode]); setPhase('ride', 200); tone(330, .2, 'triangle', .09, 660); next = rideEnd;
-};
-const rideTick = dt => {
-  if (H.done) return; acc += dt / 1000;
-  while (acc >= TICK && !H.done) {
-    acc -= TICK; rideI++; const p = R.ride.path; if (rideI >= p.length - 1) return rideEnd();
-    exitV = H.v = p[rideI] / 100; pts.push(H.v); if (pts.length > 90) pts.shift(); winSet(Math.round(R.pattern.win * H.v));
-    if (rideI % 3 === 0) tone(semis(clamp(3 + Math.log2(H.v) * 9, -12, 34)), .06, 'triangle', .07); mood(H.v >= 1 ? 'up' : 'down');
-  }
-};
-const rideEnd = () => {
-  const r = R.ride, v = r.final / 100; next = null; H.done = true; acc = 0;
-  if (!v) { diedAt = clock; H.dead = true; if (!calm) shake = 16; mood('dead'); tell(...L.rekt); tone(400, .5, 'sawtooth', .12, 40); tone(70, .6, 'sine', .3, 30, .08); buzz([90, 40, 160]); winTo(0, 250); }
-  else { exitV = H.v = v; pts.push(v); mood(v >= 1 ? 'up' : 'down'); winTo(r.win, 250); tell(...(v < 1 ? L.cut : L.sold)(mx(v), units(r.win))); if (v >= 1) { coin(); for (let k = 0; k < 24; k++) spark(.72, .5, SUN); buzz(40); if (r.win >= 200) { cheer(r.win / 100, [[.72, .5]]); arp(r.win >= 500 ? 6 : 4); } } else tone(300, .35, 'sawtooth', .08, 110); }
-  setPhase('ride', 250); const big = r.win >= TIERS[1] * 100;
-  flow(calm ? 900 : 1500, () => { const go = () => { mood(''); setBoard(trig, R.pattern); afterWin(); }; big ? tally(r.win, 0, L.p[R.pattern.p.id][0], go) : go(); });
-};
-
 /* ---------- 進場 ---------- */
 const enter = kind => {
   const d = calm ? 0 : kind === 'free' ? 780 : 560; setPhase('intro', 200);
   if (!calm) { fx.push({ k: kind === 'free' ? 'charge' : 'storm', t: clock, d: kind === 'free' ? 1450 : 1250 }); }
   if (kind === 'free') for (let k = 0; k < 14; k++) tone(70 + k % 2 * 25, .09, 'sine', .2, 40, k * .085); else { tone(900, .5, 'sawtooth', .09, 40, .5); tone(50, 1.2, 'sine', .3, 28, .55); }
-  after(d, () => { scene(kind); mode = kind; view = 'card'; cardAt = clock; tell(...(kind === 'free' ? L.freeIn(R.start) : L.callIn)); ui(); if (kind === 'free') arp(7, 0); });
-  flow(d + 3000, () => { scene(kind); mode = kind; parts = []; if (kind === 'free') { week = 0; weekStart(); } else { winTo(baseWin + R.callStart.win); ask(); } });
+  after(d, () => { scene(kind); mode = kind; view = 'card'; cardAt = clock; tell(...(kind === 'free' ? L.freeIn(R.start) : L.climbIn)); ui(); if (kind === 'free') arp(7, 0); });
+  flow(d + 3000, () => { scene(kind); mode = kind; parts = []; if (kind === 'free') { week = 0; weekStart(); } else { winTo(baseWin + R.climbStart.win); climbNext(); } });
 };
 
 /* ---------- 牛市免費轉 ---------- */
@@ -301,37 +276,34 @@ const weekEnd = () => {
   const w = R.weeks[week], i = week; let d = 0;
   if (w.green) { d = 560; after(90, () => { multNow = w.mult; info(); tell(...L.wUp(w.mult)); pop(w.mult + '×', .5, .36, 54, SUN); [0, 4, 7].forEach((n, k) => tone(semis(n + Math.min(14, w.mult) + 5), .12, 'square', .05, undefined, k * .05)); buzz(20); }); }
   else { d = 320; tell(...L.wDown); }
-  if (w.hit) { after(d, () => { totalNow = w.total; winTo(baseWin + w.total); info(); tell(...L.wPay(L.p[w.hit.p.id][0], w.hit.p.pay, w.mult, units(w.win))); pop('+' + units(w.win), .5, .55, 40, '#fff'); w.hit.at.forEach(k => burst(k, 7, SUN)); arp(w.win >= 1500 ? 6 : 4); if (w.win >= 200) cheer(Math.min(w.win / 100, 4), w.hit.at.map(k => [(k + .5) / 5, (cols[k].cy || HH / 2) / HH])); if (w.win >= 1000 && !calm) rings.push({ x: mid.sx + W / 2, y: mid.sy + HH * .45, t: clock, d: 620, r: W * .6, col: SUN }); if (w.win >= 1500 && !calm) shake = 8; }); d += 950; }
+  if (w.hit) { after(d, () => { totalNow = w.total; winTo(baseWin + w.total); info(); tell(...L.wPay(L.p[w.hit.p.id][0], w.hit.pay, w.mult, units(w.win))); pop('+' + units(w.win), .5, .55, 40, '#fff'); w.hit.at.forEach(k => burst(k, 7, SUN)); arp(w.win >= 1500 ? 6 : 4); if (w.win >= 200) cheer(Math.min(w.win / 100, 4), w.hit.at.map(k => [(k + .5) / 5, (cols[k].cy || HH / 2) / HH])); if (w.win >= 1000 && !calm) rings.push({ x: mid.sx + W / 2, y: mid.sy + HH * .45, t: clock, d: 620, r: W * .6, col: SUN }); if (w.win >= 1500 && !calm) shake = 8; }); d += 950; }
   if (w.add) { after(d, () => { weeksNow = w.weeks; ringAt = clock; tell(...L.wAdd(w.add)); pop('+' + w.add, .5, .4, 60, '#ffcf33'); buzz(30); if (calm) { info(); return ding(5); } owed = w.add; for (let k = 1; k <= w.add; k++) after(k * 130, () => { owed = w.add - k; info(); ding(k * 2 + 2); }); }); d += 1000; }
   flow(calm ? d * .7 + 200 : d + 260, () => { multNow = w.mult; totalNow = w.total; weeksNow = w.weeks; winTo(baseWin + w.total); week = i + 1; week < R.weeks.length ? weekStart() : freeEnd(); });
 };
 const freeEnd = () => { stop(); week = R.weeks.length - 1; spun0 = week + 1; owed = 0; const w = R.weeks[week]; multNow = w.mult; weeksNow = w.weeks; totalNow = R.freeWin; tally(R.freeWin, baseWin, L.sumFree, afterFeat); };
 
-/* ---------- 猜多空：對或錯已經定了，選哪邊只影響看到的顏色 ---------- */
-const ask = () => { view = 'call'; pending = null; tell(...L.ask(calls.length + 1, E.MISSES - miss)); setPhase('call', 120); if (rep) after(calm ? 300 : 800, () => choose(calls.length % 2 === 0)); };
-const SIZE = { 3: ['x', 's'], 6: ['X', 'B'], 10: ['C', 'M'] };
-const choose = long => {
-  if (!ready('call')) return; const c = R.calls[calls.length];
-  pending = { long, right: c.right, id: SIZE[c.size][c.right === long ? 1 : 0], c, t: clock }; tell(...L.wait); setPhase('reveal'); buzz(15);
+/* ---------- 多空對決：K 棒自己一根一根開，綠的往上一格，第二根紅的結束。只會往上加 ---------- */
+const climbNext = () => {
+  view = 'climb'; const c = R.climb[bars.length]; pending = { c, t: clock, d: calm ? 500 : 1000 }; tell(...L.draw(bars.length + 1)); setPhase('climb', 120); buzz(10);
   if (!calm) for (let k = 0; k < 9; k++) tone(300 + k * 45, .05, 'triangle', .07, undefined, .95 * (1 - (1 - k / 9) ** 1.6));
-  after(calm ? 300 : 1000, reveal);
+  flow(pending.d, climbShow);
 };
-const reveal = () => {
-  const { c, id, long } = pending, ok = c.right; calls.push({ id, ok, long, t: clock }); pending = null;
-  if (ok) { rung = c.step; winTo(baseWin + c.win); tell(...L.right(E.LADDER[rung])); arp(3 + Math.min(4, rung), rung * 2); pop('+' + (E.LADDER[rung] - E.LADDER[rung - 1]) + '×', .4, .3, 46, SUN); for (let k = 0; k < 14; k++) spark(.4, .5, SUN); buzz(40); }
-  else { miss++; tell(...(miss >= E.MISSES ? L.over : L.wrong)); tone(300, .45, 'sawtooth', .1, 60); if (!calm) shake = 12; buzz([80, 40, 80]); }
-  info(); const end = calls.length >= R.calls.length; if (rung === E.LADDER.length - 1) after(500, () => tell(...L.top));
-  after(end ? 1500 : 900, end ? () => tally(R.callWin, baseWin, L.sumCall, afterFeat) : ask);
+const climbShow = () => {
+  const c = pending.c, up = E.pct(c.candle) > 0; bars.push({ id: c.candle, up, t: clock }); pending = null; const end = bars.length >= R.climb.length;
+  if (up) { const from = E.LADDER[rung]; rung = c.step; winTo(baseWin + c.win); tell(...(rung === E.LADDER.length - 1 ? L.top : L.green(E.LADDER[rung]))); arp(3 + Math.min(4, rung), rung * 2); pop('+' + (E.LADDER[rung] - from) + '×', .4, .3, 46, SUN); for (let k = 0; k < 14; k++) spark(.4, .5, SUN); buzz(40); }
+  else { reds++; tell(...(end ? L.closed(E.LADDER[rung]) : L.red)); tone(200, .3, 'triangle', .1, 120); if (!calm) shake = 5; buzz(40); }
+  setPhase('climb', 120); flow(end ? 1500 : calm ? 700 : 850, end ? climbEnd : climbNext);
 };
+const climbEnd = () => { stop(); pending = null; const done = R.climb.length; for (let i = bars.length; i < done; i++) bars.push({ id: R.climb[i].candle, up: E.pct(R.climb[i].candle) > 0, t: clock - 999 }); reds = bars.filter(c => !c.up).length; rung = R.climb[done - 1].step; info(); tally(R.climbWin, baseWin, L.sumClimb, afterFeat); };
 
 /* ---------- 結算：win 是這一段贏的，from 是之前已經贏到的 ---------- */
 const tally = (win, from, name, then) => {
   const x = win / 100, c0 = costOf(R.mode), th = c0 > 1 ? [0, 2 * c0, 5 * c0, 14 * c0] : TIERS, k = th.filter(t => x >= t).length - 1, quiet = from + win <= 100 * c0;   // 直接開特色時，跟花掉的比；沒賺就安靜結算
   cele = null; conf = []; fly = []; rings = [];
-  T = { x, th, quiet, from, name, then, t: clock, d: calm ? 400 : quiet ? 900 : 1100 + k * 1150, boom: 0, tier: 0, tierAt: clock, done: false, tick: 0, max: from + win >= E.MODES[R.mode].max * 100 && R.payout >= E.MODES[R.mode].max * 100 }; coins = []; winSet(from); setPhase('tally', 200); tell(name, `${x}×`);
+  T = { x, th, quiet, from, name, then, t: clock, d: calm ? 400 : quiet ? 900 : 1100 + k * 1150, boom: 0, tier: 0, tierAt: clock, done: false, tick: 0, max: from + win >= E.MODES[R.mode].max * 100 && R.payout >= E.MODES[R.mode].max * 100 }; T.seen = wn.b; coins = []; winSet(Math.max(wn.b, from)); setPhase('tally', 200); tell(name, `${x}×`);
 };
 const tallyStep = dt => {
-  const p = clamp((clock - T.t) / T.d, 0, 1), x = T.x * (p < 1 ? p ** 1.5 : 1), k = T.th.filter(t => x >= t).length - 1; T.now = x; winSet(T.from + x * 100);
+  const p = clamp((clock - T.t) / T.d, 0, 1), x = T.x * (p < 1 ? p ** 1.5 : 1), k = T.th.filter(t => x >= t).length - 1; T.now = x; winSet(Math.max(T.seen, T.from + x * 100));
   if (k > T.tier) { T.tier = k; T.tierAt = clock; arp(5 + k, k * 2); tone(60, .5, 'sine', .25, 30); buzz([50, 30, 90]); if (!calm) { for (let i = 0; i < lim(26); i++) fountain(k); blast(k); } }
   T.tick += dt; if (!T.done && T.tick > 60) { T.tick = 0; tone(semis(8 + p * 20), .04, 'square', T.quiet ? .015 : .03); if (!calm && !T.quiet) for (let i = 0; i <= T.tier; i++) fountain(T.tier); }
   if (!calm && T.tier === 3 && clock > T.boom) { T.boom = clock + 460; firework(); }
@@ -342,7 +314,7 @@ const goOn = () => {
   if (clock < guard) return;
   if (T && !T.done) { T.t = clock - T.d; return; }
   if (phase === 'free' && landed < 5) return stopAll();
-  if (['win', 'ride', 'intro', 'free', 'tally'].includes(phase) && next) next();
+  if (['win', 'intro', 'free', 'climb', 'tally'].includes(phase) && next) next();
 };
 
 /* ---------- 重播 ---------- */
@@ -351,7 +323,7 @@ const startReplay = async q => {
   try { const r = await Rgs.replay(rep.mode, rep.event); rep.round = { mode: rep.mode, amount, payoutMultiplier: r.payoutMultiplier, active: false, state: r.state }; busy = false; winSet(0); setBoard(OPENING, null); tell(L.rep.t, L.modes[rep.mode]); ui(); }
   catch { dialog(L.errT, L.errP, [[L.reload, () => location.reload()]]); }
 };
-const leaveReplay = () => { if (phase !== 'idle') return; rep = null; amount = S.amt; winSet(0); setBoard(OPENING, null); mood(''); scene(''); words(); tell(...L.hello); };
+const leaveReplay = () => { if (phase !== 'idle') return; rep = null; amount = S.amt; winSet(0); setBoard(OPENING, null); scene(''); words(); tell(...L.hello); };
 
 /* ---------- 舞台畫布 ---------- */
 const cv = $('cv'), cx = cv.getContext('2d'), fv = $('fx'), fc = fv.getContext('2d');
@@ -448,7 +420,7 @@ const drawReels = dt => {
   if (free) sky(area);
 
   const on5 = !!winAt, since = clock - winAt, trigCol = c => on5 && trigOn && (feat === 'free' ? c.bell : c.id === 'C'), show = on5 && hit && !trigOn;
-  if (show && hit.p.pay >= 5 && !calm) Art.rays(cx, W / 2, area / 2, W * 1.4, clock / 2600, free ? '#ffffff8c' : '#fff0bd');
+  if (show && hit.pay >= 5 && !calm) Art.rays(cx, W / 2, area / 2, W * 1.4, clock / 2600, free ? '#ffffff8c' : '#fff0bd');
   else if (show) { const a = hit.at[0], b = hit.at[hit.at.length - 1] + 1; cx.fillStyle = free ? '#fff3b8cc' : '#ffeeb8'; cx.fillRect(a * cw, 0, (b - a) * cw * ease(clamp(since / 260, 0, 1)), area); }
   cols.forEach((c, i) => { if (trigCol(c)) { cx.fillStyle = feat === 'free' ? (Math.sin(clock / 90) > 0 || calm ? '#ffe08a' : '#fff3cf') : (Math.sin(clock / 90) > 0 || calm ? '#ffc9cd' : '#ffe6e8'); cx.fillRect(i * cw, 0, cw, area); } });
   // 方格紙，跟著鏡頭移動
@@ -469,7 +441,7 @@ const drawReels = dt => {
     if (c.st === 'set') {
       const q = clamp((clock - c.t) / 200, 0, 1), a = o, b = o + p; o = b;
       const y0 = Y(Math.max(a, b)), y1 = Y(Math.min(a, b)); c.cy = (y0 + y1) / 2; c.top = y0 - w * .9; c.low = y1 + w * .7;
-      const tr = trigCol(c), on = tr || (show && hit.at.includes(i)), t0 = Math.min(since, 1e5), hop = on && !calm ? (tr && feat === 'call' ? Math.sin(clock / 22 + i) * 2.5 : Math.max(0, Math.sin(t0 / 130 - i * .7)) * -9 * (t0 < 1700 ? 1 : .35)) : 0;
+      const tr = trigCol(c), on = tr || (show && hit.at.includes(i)), t0 = Math.min(since, 1e5), hop = on && !calm ? (tr && feat === 'climb' ? Math.sin(clock / 22 + i) * 2.5 : Math.max(0, Math.sin(t0 / 130 - i * .7)) * -9 * (t0 < 1700 ? 1 : .35)) : 0;
       const dim = on5 && !on && (show || trigOn) ? .32 : 1, ring = Math.min(clock - (c.ring ?? -9e9), clock - ringAt), sw = calm || ring > 1600 ? Math.sin(clock / 500 + i) * .05 : Math.sin(ring / 55) * .55 * (1 - ring / 1600);
       cx.globalAlpha = dim;
       if (i && q > 0) { cx.globalAlpha = dim * q; cx.strokeStyle = INK; cx.lineWidth = 2; cx.setLineDash([2, 4]); cx.beginPath(); cx.moveTo(x - cw + w / 2, Y(a)); cx.lineTo(x - w / 2, Y(a)); cx.stroke(); cx.setLineDash([]); cx.globalAlpha = dim; }
@@ -515,8 +487,8 @@ const drawReels = dt => {
 
 // 進場卡：大角色加標題
 const drawCard = () => {
-  const t = clock - cardAt, q = calm ? 1 : back(clamp(t / 420, 0, 1)), q2 = calm ? 1 : back(clamp((t - 220) / 380, 0, 1)), [a, b] = L.card[mode === 'call' ? 'call' : 'free'], big = clamp(Math.min(W * .15, HH * .2), 26, 96);
-  if (mode === 'call') {
+  const t = clock - cardAt, q = calm ? 1 : back(clamp(t / 420, 0, 1)), q2 = calm ? 1 : back(clamp((t - 220) / 380, 0, 1)), [a, b] = L.card[mode === 'climb' ? 'climb' : 'free'], big = clamp(Math.min(W * .15, HH * .2), 26, 96);
+  if (mode === 'climb') {
     storm(HH); if (!calm && t < 5000) Art.bolt(cx, W * .16, HH * .3, HH * .42, '#ffe066'); Art.bolt(cx, W * .86, HH * .26, HH * .36, '#ffe066');
     const s = Math.min(W * .5, HH * .58); Art.bear(cx, W / 2, HH - 22 + (1 - q) * s, s, clock, t > 900 && t < 1700 ? 'laugh' : 'smug'); cx.fillStyle = INK; cx.fillRect(0, HH - 22, W, 22);
   } else {
@@ -527,64 +499,35 @@ const drawCard = () => {
   Art.title(cx, a, W / 2, HH * .14 + 4, big, W * .92, '#fff', Math.max(.01, q)); if (t > 220 || calm) Art.title(cx, b(R.start), W / 2, HH * .14 + 4 + big * .86, big * .46, W * .86, SUN, Math.max(.01, q2));
 };
 
-const drawCall = dt => {
+const drawClimb = dt => {
   storm(HH);
-  const lw = clamp(W * .25, 66, 170), cwid = W - lw, desk = clamp(HH * .05, 8, 22), n = calls.length, bs = clamp(HH * .4, 54, Math.min(230, cwid * .5)), bx = bs * .4, room = bs * .84, slots = cwid < 200 ? 4 : 6, seen = Math.max(0, n - slots + 1), cw = (cwid - room) / slots, w = Math.min(cw * .72, HH * .15, 80), h = HH - desk;
-  const P = [0]; calls.forEach(c => P.push(P[P.length - 1] + E.pct(c.id))); const vis = P.slice(seen), lo = Math.min(...vis) - 7, hi = Math.max(...vis) + 7, s0 = Math.min(h * .033, (h - w * 1.6) / (hi - lo)), m0 = (lo + hi) / 2;
-  if (!callCam || !n) callCam = { s: s0, m: m0 }; const k = 1 - Math.exp(-dt / 120); callCam.s = mix(callCam.s, s0, k); callCam.m = mix(callCam.m, m0, k);
-  const Y = q => h * .5 - (q - callCam.m) * callCam.s, X = i => room + (i - seen + .5) * cw;
+  const lw = clamp(W * .25, 66, 170), cwid = W - lw, desk = clamp(HH * .05, 8, 22), n = bars.length, bs = clamp(HH * .4, 54, Math.min(230, cwid * .5)), bx = bs * .4, room = bs * .84, slots = cwid < 200 ? 4 : 6, seen = Math.max(0, n - slots + 1), cw = (cwid - room) / slots, w = Math.min(cw * .72, HH * .15, 80), h = HH - desk;
+  const P = [0]; bars.forEach(c => P.push(P[P.length - 1] + E.pct(c.id))); const vis = P.slice(seen), lo = Math.min(...vis) - 7, hi = Math.max(...vis) + 7, s0 = Math.min(h * .033, (h - w * 1.6) / (hi - lo)), m0 = (lo + hi) / 2;
+  if (!climbCam || !n) climbCam = { s: s0, m: m0 }; const k = 1 - Math.exp(-dt / 120); climbCam.s = mix(climbCam.s, s0, k); climbCam.m = mix(climbCam.m, m0, k);
+  const Y = q => h * .5 - (q - climbCam.m) * climbCam.s, X = i => room + (i - seen + .5) * cw;
   cx.strokeStyle = '#ffffff1f'; cx.lineWidth = 1; cx.beginPath(); for (let q = Math.floor(lo / 5) * 5 - 20; q < hi + 25; q += 5) { cx.moveTo(0, Y(q)); cx.lineTo(cwid, Y(q)); } cx.stroke();
   // 熊的表情跟著上一根走
-  const lastC = calls[n - 1], fresh = lastC && clock - lastC.t < 1500;
-  Art.bear(cx, bx, HH - desk, bs, clock, fresh ? (lastC.ok ? 'mad' : 'laugh') : 'smug'); cx.fillStyle = INK; cx.fillRect(0, HH - desk, W, desk);
-  calls.forEach((c, i) => {
+  const lastC = bars[n - 1], fresh = lastC && clock - lastC.t < 1500;
+  Art.bear(cx, bx, HH - desk, bs, clock, fresh ? (lastC.up ? 'mad' : 'laugh') : 'smug'); cx.fillStyle = INK; cx.fillRect(0, HH - desk, W, desk);
+  bars.forEach((c, i) => {
     if (i < seen) return; const q = calm ? 1 : back(clamp((clock - c.t) / 240, 0, 1)), a = P[i], b = mix(P[i], P[i + 1], q), y0 = Y(Math.max(a, b)), y1 = Y(Math.min(a, b)), x = X(i);
     if (i > seen) { cx.strokeStyle = '#fff'; cx.setLineDash([2, 4]); cx.lineWidth = 2; cx.beginPath(); cx.moveTo(x - cw + w / 2, Y(a)); cx.lineTo(x - w / 2, Y(a)); cx.stroke(); cx.setLineDash([]); }
     Art.candle(cx, c.id, x, y0, y1, w, clock, { line: '#fff' });
-    cx.lineWidth = 4; cx.lineCap = 'round'; cx.strokeStyle = c.ok ? '#5cf09c' : '#ff8d92'; const my = Math.min(h - 10, y1 + w * .5 + 8); cx.beginPath();
-    if (c.ok) { cx.moveTo(x - 7, my); cx.lineTo(x - 2, my + 5); cx.lineTo(x + 7, my - 5); } else { cx.moveTo(x - 5, my - 5); cx.lineTo(x + 5, my + 5); cx.moveTo(x + 5, my - 5); cx.lineTo(x - 5, my + 5); } cx.stroke();
   });
   // 還沒開的那一根：揭曉前紅綠快速交替
-  if (phase === 'call' || phase === 'reveal') {
+  if (pending) {
     const x = X(n), y = Y(P[n]); let y0 = y - 26, y1 = y + 26, col = '#ffffff24';
-    if (pending) { const q = clamp((clock - pending.t) / 1000, 0, 1), up = Math.sin(q * q * 42) >= 0, a = (.35 + .65 * Math.abs(Math.sin(q * q * 42))) * 8 * callCam.s; col = up ? '#16b25c' : '#e63b46'; if (up) { y0 = y - a; y1 = y; } else { y0 = y; y1 = y + a; } if (y1 - y0 < 26) y1 = y0 + 26; }
-    else if (!calm) { const z = Math.sin(clock / 260) * 3; y0 -= z; y1 += z; }
-    rr(cx, x - w / 2, y0, w, y1 - y0, w * .2); cx.fillStyle = col; cx.fill(); cx.strokeStyle = '#fff'; cx.lineWidth = 2.5; if (!pending) cx.setLineDash([6, 5]); cx.stroke(); cx.setLineDash([]);
+    { const q = clamp((clock - pending.t) / pending.d, 0, 1), up = Math.sin(q * q * 42) >= 0, a = (.35 + .65 * Math.abs(Math.sin(q * q * 42))) * 8 * climbCam.s; col = up ? '#16b25c' : '#e63b46'; if (up) { y0 = y - a; y1 = y; } else { y0 = y; y1 = y + a; } if (y1 - y0 < 26) y1 = y0 + 26; }
+    rr(cx, x - w / 2, y0, w, y1 - y0, w * .2); cx.fillStyle = col; cx.fill(); cx.strokeStyle = '#fff'; cx.lineWidth = 2.5; cx.stroke();
     cx.font = `400 ${Math.min(40, w * .7)}px ${FONT}`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = '#fff'; cx.fillText('?', x, (y0 + y1) / 2 + 1);
   }
   // 獎金梯
   const m = E.LADDER.length, rh = (HH - 12) / m; cx.fillStyle = '#0d0f2e'; cx.fillRect(cwid, 0, lw, HH);
   E.LADDER.forEach((v, i) => {
-    const y = HH - 6 - (i + 1) * rh, on = i === rung, z = on && fresh && lastC.ok && !calm ? 1 + .16 * Math.sin(clamp((clock - lastC.t) / 300, 0, 1) * Math.PI) : 1, bw = (lw - 14) * z;
+    const y = HH - 6 - (i + 1) * rh, on = i === rung, z = on && fresh && lastC.up && !calm ? 1 + .16 * Math.sin(clamp((clock - lastC.t) / 300, 0, 1) * Math.PI) : 1, bw = (lw - 14) * z;
     rr(cx, cwid + lw / 2 - bw / 2, y + 2, bw, rh - 4, 8); cx.fillStyle = on ? SUN : i < rung ? '#8a6a12' : i === m - 1 ? '#7a2b8f' : '#2a2f6e'; cx.fill();
     cx.font = `400 ${Math.min(26, rh * .62)}px ${FONT}`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = on ? INK : i < rung ? '#ffe9ad' : '#fff'; cx.fillText(v + '×', cwid + lw / 2, y + rh / 2 + 1);
   });
-};
-
-const drawHold = dt => {
-  const dead = H.dead, live = phase === 'ride' && !H.done, v = dead ? exitV : H.v;
-  const bar = clamp(HH * .1, 20, 40), ls = clamp(HH * .035, 10, 15), base = HH - bar, top = Math.max(HH < 220 ? 48 : 90, HH * .3), tip = W * .74, dx = tip / 64;
-  const seen = pts.slice(-66), hi = Math.max(1.5, ...seen) * 1.12, lo = Math.min(.72, ...seen) * .92, k = 1 - Math.exp(-dt / 160);
-  holdView.hi = mix(holdView.hi, hi, k); holdView.lo = mix(holdView.lo, lo, k);
-  const a = Math.log(holdView.lo), b = Math.log(holdView.hi), Y = q => base - 14 - (Math.log(q) - a) / (b - a) * (base - 14 - top);
-  cx.lineWidth = 1.5; cx.font = `700 ${ls}px ${BODY}`; cx.textAlign = 'right'; cx.textBaseline = 'bottom'; let ly = 1e9;
-  for (const q of [.5, 1, 1.5, 2, 3, 5, 8, 12, 20, 30, 50, 75, 100]) { const y = Y(q); if (y < top - 8 || y > base - 8) continue; cx.beginPath(); cx.moveTo(0, y); cx.lineTo(W, y); cx.setLineDash(q === 1 ? [7, 6] : []); cx.strokeStyle = q === 1 ? '#fff' : '#ffffff2b'; cx.stroke(); cx.setLineDash([]); cx.fillStyle = '#fff'; if (ly - y > ls + 3) { cx.fillText(q === 1 ? L.entry : q + '×', W - 8, y - 2); ly = y; } }
-  // 強制平倉線
-  cx.fillStyle = INK; cx.fillRect(0, base, W, HH - base); cx.save(); cx.beginPath(); cx.rect(0, base, W, bar * .22); cx.clip(); cx.fillStyle = SUN; cx.fillRect(0, base, W, bar * .22); cx.strokeStyle = INK; cx.lineWidth = 6;
-  for (let x = -20; x < W + 20; x += 18) { cx.beginPath(); cx.moveTo(x, base + 14); cx.lineTo(x + 16, base - 5); cx.stroke(); } cx.restore();
-  cx.fillStyle = SUN; cx.font = `700 ${ls}px ${BODY}`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(L.liq[R.mode === 'YOLO' ? 1 : 0], W / 2, base + bar * .62);
-  // 走勢
-  const f = live ? acc / TICK : 1, n = seen.length, X = i => tip - (n - 1 - i) * dx - (n > 1 ? (f - 1) * dx : 0);
-  const line = seen.map((q, i) => [Math.min(tip, X(i)), Y(q)]);
-  if (n > 1 && live) line[n - 1] = [tip, mix(Y(seen[n - 2]), Y(seen[n - 1]), f)];
-  let [ex, ey] = line[n - 1];
-  if (dead) { const q = ease(clamp((clock - diedAt) / 150, 0, 1)); ey = mix(ey, base, q); line.push([ex + 3, ey]); }
-  cx.beginPath(); cx.moveTo(line[0][0], base); line.forEach(p => cx.lineTo(...p)); cx.lineTo(line[line.length - 1][0], base); cx.closePath(); cx.fillStyle = dead ? '#dc2f3a55' : '#ffffff26'; cx.fill();
-  cx.beginPath(); line.forEach((p, i) => i ? cx.lineTo(...p) : cx.moveTo(...p)); cx.lineJoin = cx.lineCap = 'round'; cx.lineWidth = 5; cx.strokeStyle = dead ? '#ff5a64' : '#fff'; cx.stroke();
-  Art.wick(cx, Math.min(ex, W - 34), ey - 3, clamp(HH * .15, 24, 76), clock, { dead, since: clock - diedAt, mood: dead ? 'C' : v >= 3 ? 'M' : v >= 1.15 ? 'B' : v >= .97 ? 's' : 'X', fl: clamp(.42 + Math.log2(Math.max(v, .3)) * .17, .24, 1.15), rot: calm || dead ? 0 : Math.sin(clock / 160) * .07 + (v >= 1 ? -.05 : .1) });
-  const fs = clamp(Math.min(W * .17, HH * .2), 28, 110), big = calm ? 1 : 1 + clamp((v - 1) * .02, 0, .14);
-  cx.textAlign = 'left'; cx.textBaseline = 'top'; cx.fillStyle = dead ? '#ff5a64' : '#fff'; cx.font = `400 ${fs * big}px ${FONT}`; cx.fillText(dead ? L.rektBig : mx(v), 14, 12, W * .6);
-  if (!live && !dead) { cx.font = `700 ${ls + 3}px ${BODY}`; cx.fillText(v < 1 ? L.cutBig : L.soldAt, 18, 14 + fs * big * 1.12); }
 };
 
 /* ---------- 全頁特效：進場過場和大獎結算 ---------- */
@@ -595,7 +538,7 @@ const drawFx = dt => {
   if (!fxOn) { fxOn = true; fv.hidden = false; aim(); }
   fc.setTransform(fd, 0, 0, fd, 0, 0); fc.clearRect(0, 0, PW, PH);
   if (T) {
-    const k = T.tier, bg = k === 3 ? '#0a8f45' : k === 2 ? '#e8590c' : k === 1 ? '#1d8fe0' : mode === 'call' ? '#2b2f6b' : mode === 'free' ? '#1d8fe0' : '#f0a800', ray = k === 3 ? '#23b566' : k === 2 ? '#ff7a2e' : k === 1 || mode === 'free' ? '#46aaf0' : mode === 'call' ? '#3d438f' : '#ffc420';
+    const k = T.tier, bg = k === 3 ? '#0a8f45' : k === 2 ? '#e8590c' : k === 1 ? '#1d8fe0' : mode === 'climb' ? '#2b2f6b' : mode === 'free' ? '#1d8fe0' : '#f0a800', ray = k === 3 ? '#23b566' : k === 2 ? '#ff7a2e' : k === 1 || mode === 'free' ? '#46aaf0' : mode === 'climb' ? '#3d438f' : '#ffc420';
     const t = clock - T.t, inn = clamp((clock - (T.t0 ??= clock)) / 220, 0, 1); fc.globalAlpha = calm ? 1 : inn; fc.fillStyle = bg; fc.fillRect(0, 0, PW, PH);
     const y = mid.h, w = Math.min(mid.w, 760), z = Math.min(w * .17, y * .13), pop = calm ? 1 : back(clamp((clock - T.tierAt) / 380, 0, 1));
     if (!T.quiet) Art.rays(fc, mid.x, y * .5, Math.hypot(PW, PH), calm ? 0 : clock / (2400 - k * 450), ray, 14);
@@ -632,12 +575,11 @@ const frame = ts => {
     if (c.st === 'spin') { c.v = mix(c.v, c.hot && landed >= i ? 7 : 15, 1 - Math.exp(-dt / 70)); c.pos += dt / 1000 * c.v; if (clock >= c.at) brake(c); }
     else if (c.st === 'stop') { const q = clamp((clock - c.t) / c.d, 0, 1); c.pos = mix(c.from, c.goal, 1 - (1 - q) ** c.n); if (q === 1 && landed === i) { c.st = 'set'; c.t = clock; land(i); } }
   });
-  if (phase === 'ride') rideTick(dt);
   if (T) tallyStep(dt); winUi(); music(dt);
   if (!W) return;
   cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, HH);
   if (shake > .3) { cx.translate(Math.sin(clock / 17) * shake * .5, Math.cos(clock / 23) * shake * .5); shake *= Math.exp(-dt / 110); } else shake = 0;
-  if (view === 'hold' && H) drawHold(dt); else if (view === 'card') drawCard(); else if (view === 'call') drawCall(dt); else {
+  if (view === 'card') drawCard(); else if (view === 'climb') drawClimb(dt); else {
     const c = calm ? null : waiting(), i = c ? cols.indexOf(c) : 0; if (c && focus.v < .02) focus.x = i; damp(focus, 'v', 'vv', c ? 1 : 0, dt, 150); if (c) damp(focus, 'x', 'vx', i, dt, 130);
     const z = 1 + .05 * clamp(focus.v, 0, 1), px = (focus.x + .5) / 5 * W; if (z > 1.0005) { cx.translate(px, HH * .45); cx.scale(z, z); cx.translate(-px, -HH * .45); }
     drawReels(dt); cx.setTransform(dpr, 0, 0, dpr, 0, 0); drawCele();
@@ -647,13 +589,12 @@ const frame = ts => {
 
 /* ---------- 操作 ---------- */
 const step = d => { if (!can() || rep) return; const b = levels[levels.indexOf(S.amt) + d]; if (b) { S.amt = b; wake(); tone(d > 0 ? 660 : 520, .05, 'triangle', .07); save(); ui(); } };
-const main = () => { if (phase === 'spin') return stopAll(); if (!can()) return; if (rep) { rep.done = false; return show(rep.round); } play(S.exit); };
+const main = () => { if (phase === 'spin') return stopAll(); if (!can()) return; if (rep) { rep.done = false; return show(rep.round); } play(S.vol); };
 $('spin').onclick = main; $('go').onclick = goOn;
-$('all').onclick = () => { if (phase === 'free' && clock >= guard) freeEnd(); };
-$('short').onclick = () => !rep && choose(false); $('long').onclick = () => !rep && choose(true);
+$('all').onclick = () => { if (clock < guard) return; if (phase === 'free') freeEnd(); else if (phase === 'climb') climbEnd(); };
 $('demo').onclick = demos; $('openFeat').onclick = features; $('openRules').onclick = rules;
 $('less').onclick = () => step(-1); $('more').onclick = () => step(1);
-$('rowExit').onclick = e => { const b = e.target.closest('button'); if (!b || !can()) return; S.exit = b.dataset.e; wake(); tone(520, .05, 'triangle', .07); save(); ui(); };
+$('rowVol').onclick = e => { const b = e.target.closest('button'); if (!b || !can()) return; S.vol = b.dataset.m; tell(...L.pick[S.vol]); wake(); tone(520, .05, 'triangle', .07); save(); ui(); };
 $('snd').onclick = () => { S.snd = !S.snd; icon(); wake(); if (S.snd) coin(); save(); };
 addEventListener('keydown', e => {
   const open = !$('dlg').hidden || !$('sheet').hidden;
@@ -661,7 +602,6 @@ addEventListener('keydown', e => {
   if (e.repeat || open) return;
   if (e.code === 'Space') { e.preventDefault(); document.activeElement?.blur?.(); return phase === 'idle' || phase === 'spin' ? main() : goOn(); }   // 空白鍵永遠等於主要按鈕
   if (e.target.closest?.('button') && e.key === 'Enter') return;
-  if (phase === 'call' && !rep) { if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') choose(false); if (e.key === 'ArrowUp' || e.key === 'ArrowRight') choose(true); }
 });
 addEventListener('keyup', e => { if (e.code === 'Space' && $('dlg').hidden && $('sheet').hidden) e.preventDefault(); });
 addEventListener('dblclick', e => e.preventDefault());
@@ -670,14 +610,14 @@ addEventListener('dblclick', e => e.preventDefault());
 const OPENING = { syms: [...'XsxsB'], bells: Array(5).fill(false) };   // 開場先擺一張 W 底，讓人一眼看懂
 const boot = async () => {
   try { S = { ...S, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { /* 讀不到就用預設 */ }
-  const url = new URLSearchParams(location.search), lang = url.get('lang'); if (lang) S.lang = TXT[lang] ? lang : 'en'; if (!TXT[S.lang]) S.lang = 'en'; if (!EXITS.includes(S.exit)) S.exit = 'SAFE';
+  const url = new URLSearchParams(location.search), lang = url.get('lang'); if (lang) S.lang = TXT[lang] ? lang : 'en'; if (!TXT[S.lang]) S.lang = 'en'; if (!VOLS.includes(S.vol)) S.vol = 'SAFE';
   setBoard(OPENING, null); fv.hidden = true; words(); tell(...L.hello);
   const ro = new ResizeObserver(size); ro.observe(cv.parentElement); addEventListener('resize', size); size(); document.fonts?.ready?.then(() => size());
   requestAnimationFrame(t => { last = t; frame(t); });
   if (url.get('replay') === 'true') { Money.set(url.get('currency') || 'COIN'); return startReplay({ mode: url.get('mode'), event: url.get('event'), amount: +url.get('amount') || U }); }
   try {
     const a = await Rgs.authenticate(); bal = a.balance.amount; Money.set(a.balance.currency); levels = a.config.betLevels; if (!levels.includes(S.amt)) S.amt = a.config.defaultBetLevel; amount = S.amt; busy = false; shownWin = '';
-    if (a.round) { S.amt = a.round.amount; if (EXITS.includes(a.round.mode)) S.exit = a.round.mode; ui(); show(a.round); tell(...L.resumed); } else ui();
+    if (a.round) { S.amt = a.round.amount; if (VOLS.includes(a.round.mode)) S.vol = a.round.mode; ui(); show(a.round); tell(...L.resumed); } else ui();
   } catch { dialog(L.errT, L.errP, [[L.reload, () => location.reload()]]); }
 };
 boot();
