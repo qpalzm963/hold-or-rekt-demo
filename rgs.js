@@ -6,7 +6,7 @@ const Rgs = (() => {
   let db = { bal: START, round: null, last: null, n: 0, math: MATH }, pack = null;
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* 無痕模式存不了就算了 */ } };
   const fail = code => Object.assign(Error(code), { code });
-  const load = () => pack ||= fetch('rounds.json').then(r => { if (!r.ok) throw fail('ERR_LOAD'); return r.json(); }).then(rows => {
+  const load = () => pack ||= fetch('rounds.json?v=9').then(r => { if (!r.ok) throw fail('ERR_LOAD'); return r.json(); }).then(rows => {
     const by = {}; rows.forEach(([m, w, pay, code], i) => { const b = by[m] ||= { rows: [], cum: [], sum: 0 }; b.sum += w; b.cum.push(b.sum); b.rows.push({ id: b.rows.length + 1, mode: m, pay, code }); }); return by;
   }).catch(e => { pack = null; throw e.code ? e : fail('ERR_LOAD'); });
   const make = (row, amount, active) => ({ betID: db.n, eventId: row.id, mode: row.mode, amount, payout: row.pay * amount / 100, payoutMultiplier: row.pay, active, state: Engine.expand(row.code, row.mode).events });
