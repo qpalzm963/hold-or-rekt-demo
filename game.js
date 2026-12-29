@@ -21,6 +21,7 @@ let clock = 0, last = 0, guard = 0, jobs = [], next = null, fid = 0;
 let R = null, board = null, trig = null, feat = null, trigOn = false, amount = 0;                    // 這一把
 let cols = [], hit = null, landed = 0, winAt = 0, ringAt = -9e9, quick = false, cam = { s: 0, m: 0 };
 let wn = { v: 0, a: 0, b: 0, t: 0, d: 1 }, baseWin = 0;                                              // 跑動的「贏得」，單位是百分之一倍
+let spun0 = 0, owed = 0;   // 免費轉：已經開始轉的次數、還沒數進去的加送次數
 let week = 0, multNow = 1, totalNow = 0, weeksNow = 0;                                               // 免費轉
 let calls = [], rung = 0, miss = 0, pending = null, cardAt = 0, callCam = null;                       // 猜多空
 let H = null, rideI = 0, pts = [], acc = 0, diedAt = -9, exitV = 0, holdView = { lo: .7, hi: 1.6 };   // 走勢
@@ -94,12 +95,14 @@ const ui = () => {
   btn('short', '▼ ' + L.short, L.shortS); btn('long', '▲ ' + L.long, L.longS); $('short').disabled = $('long').disabled = phase !== 'call' || !!rep;
   if (f) info(); fitAll();
 };
+// 還剩幾次免費轉：不含正在轉的這一次，所以最後一次轉的時候是 0
+const left = () => Math.max(0, weeksNow - spun0);
 // 特色進行中的三格資訊，數字變了就彈一下
 const info = () => {
   const c = feat === 'free'
-    ? [[L.week, `${Math.min(week + 1, weeksNow)} / ${weeksNow}`], [L.multi, multNow + '×'], [L.sum, units(totalNow)]]
+    ? [[L.left, String(left() - owed)], [L.multi, multNow + '×'], [L.sum, units(totalNow)]]
     : [[L.now, E.LADDER[rung] + '×'], [L.nextStep, rung + 1 < E.LADDER.length ? E.LADDER[rung + 1] + '×' : '–'], [L.lives, '●'.repeat(Math.max(0, E.MISSES - 1 - miss)) || '0']];
-  [...$('rowInfo').children].forEach((p, i) => { p.children[0].textContent = c[i][0]; const b = p.children[1]; if (b.textContent !== c[i][1]) { b.textContent = c[i][1]; fit(b); p.classList.remove('hop'); void p.offsetWidth; p.classList.add('hop'); } });
+  $('rowInfo').className = 'opts ' + feat; [...$('rowInfo').children].forEach((p, i) => { p.children[0].textContent = c[i][0]; const b = p.children[1]; if (b.textContent !== c[i][1]) { b.textContent = c[i][1]; fit(b); p.classList.remove('hop'); void p.offsetWidth; p.classList.add('hop'); } });
 };
 const icon = () => {
   $('snd').innerHTML = `<svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/>${S.snd ? '<path d="M15.5 9a4.5 4.5 0 010 6M18.3 6.5a8 8 0 010 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>`;
@@ -173,7 +176,7 @@ const parse = (round, isDemo) => {
 };
 const show = (round, isDemo = false) => {
   stop(); wake(); R = parse(round, isDemo); amount = R.amount; H = null; parts = []; floats = []; T = null; cele = null; conf = []; fly = []; rings = []; coins = []; mode = 'base'; mood(''); scene(''); trigOn = false; winSet(0); baseWin = 0;
-  trig = R.board; feat = R.weeks.length ? 'free' : R.callWin ? 'call' : null; week = 0; multNow = 1; totalNow = 0; weeksNow = R.start || 0; rung = miss = 0; calls = [];
+  trig = R.board; feat = R.weeks.length ? 'free' : R.callWin ? 'call' : null; week = 0; multNow = 1; totalNow = 0; weeksNow = R.start || 0; spun0 = owed = 0; rung = miss = 0; calls = [];
   if (!R.board) return enter(feat);
   reels(R.board, R.pattern, calm ? 150 : 540, calm ? 90 : 250); tell(...L.rolling); $('cv').setAttribute('aria-label', ''); setPhase('spin', 120); tone(220, .12, 'triangle', .08, 440);
 };
@@ -292,17 +295,17 @@ const enter = kind => {
 /* ---------- 牛市免費轉 ---------- */
 const weekStart = () => {
   const w = R.weeks[week]; floats = []; reels(w, w.hit, calm ? 100 : 320, calm ? 50 : 140);
-  tell(...L.wRoll(week + 1, weeksNow)); setPhase('free', 100);
+  spun0 = week + 1; owed = 0; tell(...L.wRoll(left())); setPhase('free', 100);
 };
 const weekEnd = () => {
   const w = R.weeks[week], i = week; let d = 0;
   if (w.green) { d = 560; after(90, () => { multNow = w.mult; info(); tell(...L.wUp(w.mult)); pop(w.mult + '×', .5, .36, 54, SUN); [0, 4, 7].forEach((n, k) => tone(semis(n + Math.min(14, w.mult) + 5), .12, 'square', .05, undefined, k * .05)); buzz(20); }); }
   else { d = 320; tell(...L.wDown); }
   if (w.hit) { after(d, () => { totalNow = w.total; winTo(baseWin + w.total); info(); tell(...L.wPay(L.p[w.hit.p.id][0], w.hit.p.pay, w.mult, units(w.win))); pop('+' + units(w.win), .5, .55, 40, '#fff'); w.hit.at.forEach(k => burst(k, 7, SUN)); arp(w.win >= 1500 ? 6 : 4); if (w.win >= 200) cheer(Math.min(w.win / 100, 4), w.hit.at.map(k => [(k + .5) / 5, (cols[k].cy || HH / 2) / HH])); if (w.win >= 1000 && !calm) rings.push({ x: mid.sx + W / 2, y: mid.sy + HH * .45, t: clock, d: 620, r: W * .6, col: SUN }); if (w.win >= 1500 && !calm) shake = 8; }); d += 950; }
-  if (w.add) { after(d, () => { weeksNow = w.weeks; info(); ringAt = clock; tell(...L.wAdd(w.add)); pop('+' + w.add, .5, .4, 60, '#ffcf33'); ding(0); ding(5, .15); ding(9, .3); }); d += 1000; }
+  if (w.add) { after(d, () => { weeksNow = w.weeks; ringAt = clock; tell(...L.wAdd(w.add)); pop('+' + w.add, .5, .4, 60, '#ffcf33'); buzz(30); if (calm) { info(); return ding(5); } owed = w.add; for (let k = 1; k <= w.add; k++) after(k * 130, () => { owed = w.add - k; info(); ding(k * 2 + 2); }); }); d += 1000; }
   flow(calm ? d * .7 + 200 : d + 260, () => { multNow = w.mult; totalNow = w.total; weeksNow = w.weeks; winTo(baseWin + w.total); week = i + 1; week < R.weeks.length ? weekStart() : freeEnd(); });
 };
-const freeEnd = () => { stop(); week = R.weeks.length - 1; const w = R.weeks[week]; multNow = w.mult; weeksNow = w.weeks; totalNow = R.freeWin; tally(R.freeWin, baseWin, L.sumFree, afterFeat); };
+const freeEnd = () => { stop(); week = R.weeks.length - 1; spun0 = week + 1; owed = 0; const w = R.weeks[week]; multNow = w.mult; weeksNow = w.weeks; totalNow = R.freeWin; tally(R.freeWin, baseWin, L.sumFree, afterFeat); };
 
 /* ---------- 猜多空：對或錯已經定了，選哪邊只影響看到的顏色 ---------- */
 const ask = () => { view = 'call'; pending = null; tell(...L.ask(calls.length + 1, E.MISSES - miss)); setPhase('call', 120); if (rep) after(calm ? 300 : 800, () => choose(calls.length % 2 === 0)); };

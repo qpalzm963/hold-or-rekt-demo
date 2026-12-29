@@ -58,6 +58,8 @@ canvas{display:block}
 .opts button[aria-checked=true]{background:var(--ink);color:#fff}
 .opts p{background:#0003;display:flex;flex-direction:column;justify-content:center}
 .opts p b{font:400 18px/1.15 var(--big);display:block;font-variant-numeric:tabular-nums}
+#rowInfo.free p:first-child{flex:1.5;background:var(--ink)}
+#rowInfo.free p:first-child b{font-size:26px;line-height:1;color:var(--sun)}
 .opts .hop b{animation:hop .34s cubic-bezier(.3,1.8,.5,1)}
 @keyframes hop{0%{transform:scale(1)}35%{transform:scale(1.4);color:var(--sun)}100%{transform:scale(1)}}
 
@@ -143,7 +145,7 @@ td:first-child,th:first-child{text-align:start;padding-left:0}
   .stage{border-width:3px;border-radius:12px;box-shadow:none}
   h1{font-size:13px}.ic{height:26px;min-width:26px}.ic svg{width:18px;height:18px}#demo{display:none}
   .msg b,.msg.long b{font-size:13px}.msg span{font-size:11px;line-height:1.15}
-  .opts{gap:3px}.opts button b{font-size:12px}.opts button small{display:none}.opts p b{font-size:12px}.opts p small{font-size:10px}
+  .opts{gap:3px}.opts button b{font-size:12px}.opts button small{display:none}.opts p b{font-size:12px}.opts p small{font-size:10px}#rowInfo.free p:first-child b{font-size:16px}
   .bet{gap:3px}.amt small{display:none}.amt button{font-size:18px;width:26px}.pay{font-size:12px}
   .act{padding-bottom:3px;gap:4px}.act button{font-size:15px;border-radius:10px;box-shadow:0 3px 0 #0004}.act button small{font-size:11px}.act #all{font-size:11px}
   .rep{font-size:11px;gap:0}.rep small,.rep button{font-size:10px;line-height:1.1}
